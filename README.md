@@ -33,7 +33,7 @@ VISIONX AI is an AI-powered computer vision application built using Python, Stre
 ## Project Structure
 
 ```text
-VISIONX_AI_NEW/
+VISIONX_AI/
 │
 ├── assets/
 │   ├── models/
@@ -62,7 +62,7 @@ git clone https://github.com/aadityachavan976-cpu/VISIONX_AI.git
 ### 2. Open the project folder
 
 ```bash
-cd VISIONX_AI_NEW
+cd VISIONX_AI
 ```
 
 ### 3. Create a virtual environment
@@ -95,10 +95,7 @@ The application will open in your browser at the local Streamlit address.
 
 ## YOLO Model
 
-VISIONX AI uses the YOLO11n model (`yolo11n.pt`) for object detection.
-
-The model weights are not included in the Git repository. Make sure the weights are available in the project root before running the application. Ultralytics may also download the model automatically when it is first loaded.
-
+VISIONX AI uses the YOLO11n model (`yolo11n.pt`) for object detection. The model weights are included in the project repository and are used for detecting objects in uploaded images and live webcam feeds.
 ## Developer
 
 **Developed by Aaditya Chavan**
