@@ -1,0 +1,1104 @@
+
+import streamlit as st
+import base64
+import cv2
+import numpy as np
+from PIL import Image
+
+from config import (
+    APP_TITLE,
+    APP_SUBTITLE,
+    CONFIDENCE_THRESHOLD,
+    SUPPORTED_IMAGE_TYPES
+)
+
+from detection_engine import track_objects
+from realtime_engine import RealTimeDetectionProcessor
+from analytics import create_object_chart
+
+
+# =========================================================
+# PAGE CONFIGURATION
+# =========================================================
+
+st.set_page_config(
+    page_title="VISIONX AI",
+    page_icon="🔷",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+
+# =========================================================
+# SESSION STATE
+# =========================================================
+defaults = {
+    "last_detection_counts": [],
+    "total_detections": 0,
+    "processed_images": 0,
+    "camera_running": False,
+    "realtime_camera": None,
+    "realtime_processor": None,
+    "detection_history": []
+}
+
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+BACKGROUND_PATH = "assets/visionx_background.png"
+
+with open(BACKGROUND_PATH, "rb") as image_file:
+    background_base64 = base64.b64encode(
+        image_file.read()
+    ).decode()
+# =========================================================
+# CUSTOM CSS
+# =========================================================
+
+st.markdown("""
+<style>
+
+/* MAIN THEME */
+
+:root {
+    --base: #080D18;
+    --secondary: #19304A;
+    --accent: #00D9FF;
+    --text: #EAF4FF;
+    --muted: #A0B0C5;
+    --border: rgba(0,217,255,0.20);
+}
+
+.stApp {
+    background-color: #080D18;
+    background-image:
+        radial-gradient(
+            rgba(0,217,255,0.10) 1px,
+            transparent 1px
+        ),
+        linear-gradient(
+            145deg,
+            #080D18,
+            #0B1422 55%,
+            #080D18
+        );
+    background-size: 32px 32px, auto;
+    color: #EAF4FF;
+}
+
+/* MAIN CONTENT */
+/* ===== VISIONX AI — PREMIUM MAIN LAYOUT ===== */
+
+.block-container {
+    max-width: 1450px;
+    padding-top: 1.5rem;
+    padding-bottom: 5rem;
+}
+
+/* HEADER */
+
+header[data-testid="stHeader"] {
+    background: rgba(8,13,24,0.95);
+}
+
+/* SIDEBAR */
+
+section[data-testid="stSidebar"] {
+    background: linear-gradient(
+        180deg,
+        #111F32,
+        #080D18
+    );
+    border-right: 1px solid rgba(0,217,255,0.20);
+}
+
+section[data-testid="stSidebar"] h3 {
+    color: #00D9FF;
+}
+
+section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] label {
+    color: #DCEBFA;
+}
+/* PREMIUM NAVIGATION EFFECTS */
+
+/* ===== VISIONX AI — FUTURISTIC SIDEBAR NAVIGATION ===== */
+
+section[data-testid="stSidebar"] a {
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin: 5px 0;
+    border: 1px solid transparent;
+    transition: all 0.25s ease;
+}
+
+section[data-testid="stSidebar"] a:hover {
+    background: linear-gradient(
+        90deg,
+        rgba(0,217,255,0.18),
+        rgba(0,217,255,0.04)
+    );
+    color: #00D9FF !important;
+    transform: translateX(6px);
+    border: 1px solid rgba(0,217,255,0.35);
+    box-shadow: 0 0 18px rgba(0,217,255,0.18);
+}
+
+section[data-testid="stSidebar"] a[aria-current="page"] {
+    background: linear-gradient(
+        90deg,
+        rgba(0,217,255,0.24),
+        rgba(0,217,255,0.07)
+    );
+    border: 1px solid rgba(0,217,255,0.65);
+    color: #00D9FF !important;
+    box-shadow:
+        0 0 14px rgba(0,217,255,0.25),
+        inset 3px 0 0 #00D9FF;
+}
+
+/* HERO BANNER */
+
+.hero {
+    padding: 38px;
+    border-radius: 20px;
+    background:
+        radial-gradient(
+            circle at 90% 15%,
+            rgba(0,217,255,0.12),
+            transparent 32%
+        ),
+        linear-gradient(
+            120deg,
+            #19304A,
+            #101B2D 70%
+        );
+    border: 1px solid rgba(0,217,255,0.30);
+    margin-bottom: 28px;
+    box-shadow: 0 12px 35px rgba(0,0,0,0.25);
+}
+
+.hero-tag {
+    color: #00D9FF;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 3px;
+}
+
+.hero-title {
+    color: #FFFFFF;
+    font-size: clamp(35px, 5vw, 58px);
+    font-weight: 800;
+    letter-spacing: 2px;
+    margin: 15px 0 8px;
+}
+
+.hero-subtitle {
+    color: #B8C9DC;
+    font-size: 15px;
+}
+
+.hero-status {
+    display: inline-block;
+    margin-top: 20px;
+    padding: 10px 15px;
+    border-radius: 30px;
+    color: #00D9FF;
+    background: rgba(0,217,255,0.08);
+    border: 1px solid rgba(0,217,255,0.25);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+/* SECTION HEADINGS */
+
+/* ===== VISIONX AI — HOLOGRAPHIC SECTION HEADINGS ===== */
+
+.section-heading {
+    color: #F2F7FC;
+    font-size: 22px;
+    font-weight: 800;
+    margin-top: 18px;
+    letter-spacing: 1.4px;
+    text-shadow:
+        0 0 8px rgba(0,217,255,0.18),
+        0 0 18px rgba(0,217,255,0.08);
+    transition: all 0.25s ease;
+}
+
+.section-heading:hover {
+    color: #FFFFFF;
+    text-shadow:
+        0 0 10px rgba(0,217,255,0.55),
+        0 0 22px rgba(0,217,255,0.25);
+}
+
+
+    color: #A0B0C5;
+    font-size: 13px;
+ .section-caption {
+    color: #A0B0C5;
+    font-size: 13px;
+    margin-bottom: 20px;
+}
+
+/* METRIC CARDS */
+
+/* ===== VISIONX AI — 3D HOLOGRAPHIC METRIC CARDS ===== */
+
+div[data-testid="stMetric"] {
+    background: linear-gradient(145deg, #19304A, #0C1728);
+    border: 1px solid rgba(0,217,255,0.30);
+    border-radius: 16px;
+    padding: 19px;
+    box-shadow:
+        0 8px 20px rgba(0,0,0,0.4),
+        inset 0 1px 0 rgba(255,255,255,0.07),
+        inset 0 0 15px rgba(0,217,255,0.04);
+    transition: all 0.3s ease;
+}
+
+div[data-testid="stMetric"]:hover {
+    transform: translateY(-6px) scale(1.025);
+    border-color: rgba(0,217,255,0.85);
+    box-shadow:
+        0 14px 30px rgba(0,0,0,0.45),
+        0 0 20px rgba(0,217,255,0.25),
+        0 0 35px rgba(0,217,255,0.12),
+        inset 0 1px 0 rgba(255,255,255,0.12);
+}
+
+/* BUTTONS */
+
+/* PREMIUM BUTTON EFFECTS */
+
+div.stButton > button {
+    background: linear-gradient(135deg, #00D9FF, #008FB5);
+    color: #06111D;
+    border: 1px solid #00D9FF;
+    border-radius: 12px;
+    padding: 12px 20px;
+    font-weight: 800;
+    letter-spacing: 0.7px;
+    box-shadow:
+        0 5px 15px rgba(0,0,0,0.35),
+        0 0 12px rgba(0,217,255,0.25),
+        inset 0 1px 0 rgba(255,255,255,0.3);
+    transition: all 0.25s ease;
+}
+
+div.stButton > button:hover {
+    transform: translateY(-4px);
+    background: linear-gradient(135deg, #75EBFF, #00BFEA);
+    box-shadow:
+        0 9px 22px rgba(0,0,0,0.4),
+        0 0 18px rgba(0,217,255,0.55),
+        0 0 35px rgba(0,217,255,0.2);
+}
+
+div.stButton > button:active {
+    transform: translateY(1px) scale(0.98);
+}
+
+div.stButton > button:focus-visible {
+    outline: 2px solid #00D9FF;
+    outline-offset: 4px;
+}
+
+div.stButton > button:hover {
+    transform: translateY(-3px) scale(1.02);
+    box-shadow: 0 0 12px rgba(0,217,255,0.55),
+                0 0 28px rgba(0,217,255,0.22);
+    background: linear-gradient(135deg, #75EBFF, #00D9FF);
+}
+
+div.stButton > button:active {
+    transform: translateY(1px) scale(0.98);
+    box-shadow: 0 0 6px rgba(0,217,255,0.35);
+}
+
+div.stButton > button:focus-visible {
+    outline: 2px solid #00D9FF;
+    outline-offset: 3px;
+}
+/* UPLOADER */
+
+[data-testid="stFileUploader"] {
+    background: #111D2F;
+    border: 1px dashed rgba(0,217,255,0.40);
+    border-radius: 12px;
+    padding: 12px;
+}
+
+/* ALERTS */
+
+div[data-testid="stAlert"] {
+    border-radius: 10px;
+    border: 1px solid rgba(0,217,255,0.20);
+}
+
+/* IMAGES */
+
+div[data-testid="stImage"] img {
+    border-radius: 12px;
+}
+
+/* CHARTS */
+
+div[data-testid="stPlotlyChart"] {
+    background: #111D2F;
+    border: 1px solid rgba(0,217,255,0.20);
+    border-radius: 13px;
+    padding: 8px;
+}
+
+/* DEVELOPER SIGNATURE */
+
+.developer-signature {
+    position: fixed;
+    bottom: 12px;
+    right: 18px;
+    z-index: 9999;
+    padding: 9px 16px;
+    background: rgba(8,13,24,0.96);
+    border: 1px solid #00D9FF;
+    border-radius: 8px;
+    color: #00D9FF;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+}
+
+/* FOOTER */
+
+.footer {
+    text-align: center;
+    color: #91A3B9;
+    font-size: 11px;
+    letter-spacing: 1.3px;
+    padding: 25px 0;
+}
+
+hr {
+    border-color: rgba(0,217,255,0.15);
+}
+
+</style>
+""", unsafe_allow_html=True)
+st.markdown("""
+<style>
+.stApp {
+    background-image:
+        linear-gradient(
+            rgba(8,13,24,0.78),
+            rgba(8,13,24,0.84)
+        ),
+        url("data:image/png;base64,BACKGROUND_BASE64") !important;
+    background-size: cover !important;
+    background-position: center center !important;
+    background-repeat: no-repeat !important;
+    background-attachment: fixed !important;
+}
+
+/* ===== VISIONX AI — PREMIUM EXPANDER PANELS ===== */
+
+div[data-testid="stExpander"] {
+    background: linear-gradient(
+        145deg,
+        rgba(25,48,74,0.85),
+        rgba(8,13,24,0.95)
+    );
+    border: 1px solid rgba(0,217,255,0.25);
+    border-radius: 14px;
+    box-shadow: 0 5px 18px rgba(0,0,0,0.25);
+    transition: all 0.25s ease;
+}
+
+div[data-testid="stExpander"]:hover {
+    border-color: rgba(0,217,255,0.65);
+    box-shadow: 0 0 18px rgba(0,217,255,0.15);
+}
+</style>
+""".replace("BACKGROUND_BASE64", background_base64), unsafe_allow_html=True)
+
+# =========================================================
+# SIDEBAR NAVIGATION
+# =========================================================
+
+with st.sidebar:
+
+    st.markdown("""
+    <div style="text-align:center;padding:18px 5px;">
+        <div style="
+            font-size:27px;
+            font-weight:800;
+            color:#00D9FF;">
+            ◈ VISIONX
+        </div>
+        <div style="
+            font-size:10px;
+            letter-spacing:4px;
+            color:#8196B5;">
+            AI INTELLIGENCE
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.markdown("### NAVIGATION")
+
+    st.markdown("""
+    <a href="#overview" style="display:block;padding:10px;margin:6px 0;background:#19304A;border-radius:8px;color:#EAF5FF;text-decoration:none;">◈ OVERVIEW</a>
+    <a href="#image-detection" style="display:block;padding:10px;margin:6px 0;background:#19304A;border-radius:8px;color:#EAF5FF;text-decoration:none;">▣ PHOTO ANALYTICS</a>
+    <a href="#camera-detection" style="display:block;padding:10px;margin:6px 0;background:#19304A;border-radius:8px;color:#EAF5FF;text-decoration:none;">◉ LIVE WEBCAM</a>
+    <a href="#analytics-center" style="display:block;padding:10px;margin:6px 0;background:#19304A;border-radius:8px;color:#EAF5FF;text-decoration:none;">▥ ANALYTICS CENTER</a>
+    <a href="#settings" style="display:block;padding:10px;margin:6px 0;background:#19304A;border-radius:8px;color:#EAF5FF;text-decoration:none;">⚙ SETTINGS</a>
+    """, unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.markdown("### SYSTEM CONTROL")
+
+    confidence = st.slider(
+        "Detection Confidence",
+        min_value=0.10,
+        max_value=0.90,
+        value=float(CONFIDENCE_THRESHOLD),
+        step=0.05
+    )
+
+    st.markdown("---")
+
+    st.success("◉ SYSTEM OPERATIONAL")
+    st.caption("YOLO ENGINE CONNECTED")
+    st.caption("VISIONX AI • BUILD 2.0")
+
+
+# =========================================================
+# OVERVIEW
+# =========================================================
+
+st.markdown('<div id="overview"></div>', unsafe_allow_html=True)
+
+st.html("""
+<div class="hero">
+    <div class="hero-tag">
+        ADVANCED ARTIFICIAL INTELLIGENCE PLATFORM
+    </div>
+
+    <div class="hero-title">
+        VISIONX AI
+    </div>
+
+    <div class="hero-subtitle">
+        Next-Generation Object Detection & Tracking System
+    </div>
+
+    <div class="hero-status">
+        ◉ NEURAL ENGINE ONLINE
+        &nbsp; | &nbsp;
+        COMPUTER VISION ACTIVE
+    </div>
+</div>
+""")
+
+st.markdown("### SYSTEM OVERVIEW")
+
+c1, c2, c3 = st.columns(3)
+
+c1.metric("SYSTEM STATUS", "ONLINE")
+c2.metric("DETECTION ENGINE", "YOLO")
+c3.metric(
+    "TOTAL DETECTIONS",
+    st.session_state.total_detections
+)
+
+st.markdown("---")
+
+
+# =========================================================
+# PHOTO ANALYTICS
+# =========================================================
+
+st.markdown(
+    '<div id="image-detection"></div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-heading">PHOTO ANALYTICS</div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-caption">Upload an image to detect and track objects.</div>',
+    unsafe_allow_html=True
+)
+
+uploaded_image = st.file_uploader(
+    "Upload Image",
+    type=SUPPORTED_IMAGE_TYPES,
+    key="image_upload"
+)
+
+if uploaded_image is not None:
+
+    try:
+        image = Image.open(uploaded_image).convert("RGB")
+        frame = cv2.cvtColor(
+            np.array(image),
+            cv2.COLOR_RGB2BGR
+        )
+
+        left, right = st.columns(2)
+
+        with left:
+            st.markdown("#### ORIGINAL IMAGE")
+            st.image(image, use_container_width=True)
+
+        if st.button("RUN PHOTO DETECTION", key="image_detect"):
+
+            with st.spinner("VISIONX AI is analyzing the image..."):
+
+                result = track_objects(
+                    frame,
+                    persist=False,
+                    confidence=confidence
+                )
+
+                annotated = cv2.cvtColor(
+                    result.plot(),
+                    cv2.COLOR_BGR2RGB
+                )
+
+                counts = []
+
+                if result.boxes is not None:
+                    for box in result.boxes:
+                        class_id = int(box.cls[0].item())
+                        counts.append(result.names[class_id])
+
+                st.session_state.last_detection_counts = counts
+                st.session_state.detection_history.append({
+    "type": "PHOTO",
+    "timestamp": __import__("datetime").datetime.now().strftime(
+        "%d-%m-%Y %H:%M:%S"
+    ),
+    "total_objects": len(counts),
+    "objects": counts.copy()
+})
+                st.session_state.total_detections += len(counts)
+                st.session_state.processed_images += 1
+
+                with right:
+                    st.markdown("#### DETECTION RESULT")
+                    st.image(
+                        annotated,
+                        use_container_width=True
+                    )
+
+                a, b, c = st.columns(3)
+
+                a.metric("OBJECTS DETECTED", len(counts))
+                b.metric("UNIQUE CLASSES", len(set(counts)))
+
+                avg_conf = 0
+
+                if result.boxes is not None and len(result.boxes) > 0:
+                    avg_conf = (
+                        float(result.boxes.conf.mean().item()) * 100
+                    )
+
+                c.metric(
+                    "AVERAGE CONFIDENCE",
+                    f"{avg_conf:.1f}%"
+                )
+
+                st.success("Photo detection completed.")
+
+                if counts:
+                    st.markdown("#### DETECTED OBJECTS")
+
+                    for name in sorted(set(counts)):
+                        st.write(
+                            f"◈ {name.upper()} — {counts.count(name)}"
+                        )
+                else:
+                    st.info("No objects detected.")
+
+    except Exception as error:
+        st.error(f"Photo detection failed: {error}")
+
+st.markdown("---")
+
+
+# =========================================================
+# LIVE WEBCAM DETECTION
+# =========================================================
+
+st.markdown(
+    '<div id="camera-detection"></div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-heading">LIVE WEBCAM INTELLIGENCE</div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-caption">Real-time object detection and tracking using your webcam.</div>',
+    unsafe_allow_html=True
+)
+
+
+# CAMERA CONTROLS
+
+camera_col1, camera_col2 = st.columns(2)
+
+with camera_col1:
+
+    if st.button(
+        "CAMERA ON",
+        key="camera_on",
+        use_container_width=True,
+        disabled=st.session_state.camera_running
+    ):
+
+        camera = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+
+        if camera.isOpened():
+
+            camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
+            st.session_state.realtime_camera = camera
+
+            st.session_state.realtime_processor = (
+                RealTimeDetectionProcessor(
+                    confidence=confidence
+                )
+            )
+
+            st.session_state.camera_running = True
+            st.rerun()
+
+        else:
+            camera.release()
+            st.error(
+                "Unable to access webcam. Check camera permissions."
+            )
+
+
+
+with camera_col2:
+
+    if st.button(
+        "CAMERA OFF",
+        key="camera_off",
+        use_container_width=True,
+        disabled=not st.session_state.camera_running
+    ):
+
+        processor = st.session_state.realtime_processor
+
+        if processor is not None:
+
+            stats = processor.get_statistics()
+
+            if stats["total_frames"] > 0:
+
+                objects = [
+                    name
+                    for name, count in stats["object_counts"].items()
+                    for _ in range(count)
+                ]
+
+                st.session_state.detection_history.append({
+                    "type": "WEBCAM",
+                    "timestamp": __import__("datetime").datetime.now().strftime(
+                        "%d-%m-%Y %H:%M:%S"
+                    ),
+                    "total_objects": stats["total_detections"],
+                    "objects": objects
+                })
+
+        if st.session_state.realtime_camera is not None:
+            st.session_state.realtime_camera.release()
+
+        st.session_state.realtime_camera = None
+        st.session_state.realtime_processor = None
+        st.session_state.camera_running = False
+
+        st.rerun()
+
+
+# CAMERA STATUS
+
+if st.session_state.camera_running:
+    st.success("LIVE CAMERA ACTIVE")
+else:
+    st.info("Camera is currently OFF.")
+
+
+# LIVE CAMERA DISPLAY
+
+if st.session_state.camera_running:
+
+    @st.fragment(run_every=0.15)
+    def live_camera_feed():
+
+        camera = st.session_state.realtime_camera
+        processor = st.session_state.realtime_processor
+
+        if not st.session_state.camera_running:
+            return
+
+        if camera is None or processor is None:
+            st.warning("Camera is not available.")
+            return
+
+        success, frame = camera.read()
+
+        if not success:
+            st.warning("Unable to read camera frame.")
+            return
+
+        try:
+
+            annotated_frame, tracking_data = (
+                processor.process_frame(frame)
+            )
+
+            display_frame = cv2.cvtColor(
+                annotated_frame,
+                cv2.COLOR_BGR2RGB
+            )
+
+            st.image(
+                display_frame,
+                caption="VISIONX AI - LIVE OBJECT DETECTION",
+                use_container_width=True
+            )
+
+            object_counts = {}
+
+            for detection in tracking_data:
+                name = detection["class_name"]
+
+                object_counts[name] = (
+                    object_counts.get(name, 0) + 1
+                )
+
+            total_objects = len(tracking_data)
+
+            metric1, metric2, metric3 = st.columns(3)
+
+            metric1.metric("OBJECTS DETECTED", total_objects)
+            metric2.metric("OBJECT CLASSES", len(object_counts))
+
+            metric3.metric(
+                "TOTAL FRAMES",
+                processor.total_frames
+            )
+
+            st.session_state.last_detection_counts = [
+                name
+                for name, count in object_counts.items()
+                for _ in range(count)
+            ]
+
+            if object_counts:
+
+                st.markdown("#### LIVE OBJECT STATISTICS")
+
+                for name, count in object_counts.items():
+                    st.write(
+                        f"◈ {name.upper()} - {count}"
+                    )
+
+            else:
+                st.info("No objects currently detected.")
+
+        except Exception as error:
+            st.error(f"Live detection error: {error}")
+
+    live_camera_feed()
+
+
+st.markdown("---")
+
+
+# =========================================================
+# DETECTION HISTORY
+# =========================================================
+
+st.markdown(
+    '<div id="detection-history"></div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-heading">DETECTION HISTORY</div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-caption">Review your previous photo and webcam detection sessions.</div>',
+    unsafe_allow_html=True
+)
+
+history = st.session_state.detection_history
+
+if history:
+
+    if st.button(
+        "CLEAR DETECTION HISTORY",
+        key="clear_detection_history"
+    ):
+        st.session_state.detection_history.clear()
+        st.rerun()
+
+    for index, record in enumerate(reversed(history), 1):
+
+        with st.expander(
+            f"{index}. {record['type']}  |  {record['timestamp']}"
+        ):
+
+            col1, col2 = st.columns(2)
+
+            col1.metric(
+                "TOTAL DETECTIONS",
+                record["total_objects"]
+            )
+
+            col2.metric(
+                "SESSION TYPE",
+                record["type"]
+            )
+
+            object_summary = {}
+
+            for name in record["objects"]:
+                object_summary[name] = (
+                    object_summary.get(name, 0) + 1
+                )
+
+            st.markdown("#### DETECTED OBJECTS")
+
+            if object_summary:
+
+                for name, count in sorted(
+                    object_summary.items(),
+                    key=lambda item: item[1],
+                    reverse=True
+                ):
+                    st.write(
+                        f"◈ {name.upper()} — {count}"
+                    )
+
+            else:
+                st.info("No objects detected.")
+
+else:
+
+    st.info(
+        "No detection history available. Run Photo Analytics "
+        "or a Webcam session to create your first record."
+    )
+
+st.markdown("---")
+
+# =========================================================
+# ANALYTICS CENTER
+# =========================================================
+
+st.markdown(
+    '<div id="analytics-center"></div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-heading">ANALYTICS CENTER</div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-caption">Advanced overview of object detection performance.</div>',
+    unsafe_allow_html=True
+)
+
+detections = st.session_state.last_detection_counts
+
+if detections:
+
+    from collections import Counter
+
+    object_counts = Counter(detections)
+
+    total_objects = len(detections)
+    unique_classes = len(object_counts)
+
+    most_detected = max(
+        object_counts,
+        key=object_counts.get
+    )
+
+    highest_count = object_counts[most_detected]
+
+    # FOUR ANALYTICS CARDS
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    col1.metric(
+        "TOTAL OBJECTS",
+        total_objects
+    )
+
+    col2.metric(
+        "UNIQUE CLASSES",
+        unique_classes
+    )
+
+    col3.metric(
+        "TOP OBJECT",
+        most_detected.upper()
+    )
+
+    col4.metric(
+        "HIGHEST COUNT",
+        highest_count
+    )
+
+    st.markdown("---")
+
+    # OBJECT DISTRIBUTION CHART
+
+    st.markdown("#### OBJECT DISTRIBUTION")
+
+    chart = create_object_chart(detections)
+
+    if chart is not None:
+
+        chart.update_layout(
+            title="DETECTED OBJECT CATEGORIES",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            font=dict(color="#EAF4FF"),
+            title_font=dict(
+                color="#00D9FF",
+                size=18
+            )
+        )
+
+        st.plotly_chart(
+            chart,
+            use_container_width=True
+        )
+
+    st.markdown("---")
+
+    # DETECTION SUMMARY
+
+    st.markdown("#### DETECTION SUMMARY")
+
+    for name, count in sorted(
+        object_counts.items(),
+        key=lambda item: item[1],
+        reverse=True
+    ):
+
+        percentage = (count / total_objects) * 100
+
+        st.write(
+            f"◈ {name.upper()} — {count} objects ({percentage:.1f}%)"
+        )
+
+        st.progress(
+            count / total_objects
+        )
+
+else:
+
+    st.info(
+        "Run photo or webcam detection to generate analytics."
+    )
+
+st.markdown("---")
+
+# =========================================================
+# SETTINGS
+# =========================================================
+
+st.markdown(
+    '<div id="settings"></div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-heading">SYSTEM SETTINGS</div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="section-caption">Current application configuration.</div>',
+    unsafe_allow_html=True
+)
+
+s1, s2, s3 = st.columns(3)
+
+s1.metric(
+    "CONFIDENCE THRESHOLD",
+    f"{confidence:.2f}"
+)
+
+s2.metric(
+    "IMAGE FORMATS",
+    len(SUPPORTED_IMAGE_TYPES)
+)
+
+s3.metric(
+    "PHOTOS PROCESSED",
+    st.session_state.processed_images
+)
+
+st.write(
+    "**Supported image formats:**",
+    ", ".join(SUPPORTED_IMAGE_TYPES)
+)
+
+
+# =========================================================
+# FOOTER
+# =========================================================
+
+st.markdown("---")
+
+st.html("""
+<div class="footer">
+
+    <div style="
+        font-size:18px;
+        color:#00DFFF;
+        font-weight:800;
+        margin-bottom:10px;">
+        ◈ VISIONX AI
+    </div>
+
+    ADVANCED OBJECT DETECTION & TRACKING SYSTEM
+
+    <br><br>
+
+    POWERED BY YOLO • OPENCV • PYTHON
+
+    <br><br>
+
+    PHOTO ANALYTICS & LIVE WEBCAM DETECTION
+
+</div>
+
+<div class="developer-signature">
+    DEVELOPED BY AADITYA CHAVAN
+</div>
+""")
