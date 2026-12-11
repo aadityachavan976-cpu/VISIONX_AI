@@ -1,9 +1,16 @@
 
+
 import streamlit as st
 import base64
 import cv2
 import numpy as np
+import os
 from PIL import Image
+
+# WebRTC imports only on cloud
+if os.name != "nt":
+    import av
+    from streamlit_webrtc import webrtc_streamer, VideoProcessorBase
 
 from config import (
     APP_TITLE,
@@ -16,6 +23,36 @@ from detection_engine import track_objects
 from realtime_engine import RealTimeDetectionProcessor
 from analytics import create_object_chart
 
+
+# =========================================================
+# WEBRTC BROWSER CAMERA PROCESSOR
+# =========================================================
+
+# =========================================================
+# WEBRTC BROWSER CAMERA PROCESSOR
+# =========================================================
+
+if os.name != "nt":
+
+    class WebRTCVideoProcessor(VideoProcessorBase):
+
+        def __init__(self, confidence=0.35):
+            self.processor = RealTimeDetectionProcessor(
+                confidence=confidence
+            )
+
+        def recv(self, frame):
+
+            image = frame.to_ndarray(format="bgr24")
+
+            annotated_frame, detections = (
+                self.processor.process_frame(image)
+            )
+
+            return av.VideoFrame.from_ndarray(
+                annotated_frame,
+                format="bgr24"
+            )
 
 # =========================================================
 # PAGE CONFIGURATION
@@ -654,6 +691,43 @@ st.markdown(
 
 
 # CAMERA CONTROLS
+
+# =========================================================
+# CLOUD BROWSER WEBCAM
+# =========================================================
+
+if os.name != "nt":
+
+    st.markdown("### BROWSER-BASED LIVE DETECTION")
+    st.info("Allow camera access when your browser asks.")
+
+    webrtc_ctx = webrtc_streamer(
+        key="visionx-browser-camera",
+        video_processor_factory=lambda: WebRTCVideoProcessor(
+            confidence=confidence
+        ),
+        media_stream_constraints={
+            "video": True,
+            "audio": False
+        },
+        rtc_configuration={
+            "iceServers": [
+                {"urls": ["stun:stun.l.google.com:19302"]}
+            ]
+        },
+        async_processing=True
+    )
+
+    if webrtc_ctx.state.playing:
+        st.success("LIVE CAMERA ACTIVE")
+        st.caption(
+            "VISIONX AI is processing browser camera frames "
+            "using YOLO detection and object tracking."
+        )
+    else:
+        st.info("Camera is currently OFF. Press START to begin.")
+
+    st.stop()
 
 camera_col1, camera_col2 = st.columns(2)
 
