@@ -56,7 +56,7 @@ VISIONX_AI_NEW/
 ### 1. Clone the repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
+git clone https://github.com/aadityachavan976-cpu/VISIONX_AI.git
 ```
 
 ### 2. Open the project folder
