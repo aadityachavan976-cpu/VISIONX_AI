@@ -1,6 +1,10 @@
 # VISIONX AI
 ### Advanced Object Detection & Tracking System
 
+🚀 **[OPEN VISIONX AI – LIVE DEMO](https://visionx200.streamlit.app/)**
+
+---
+
 VISIONX AI is an AI-powered computer vision application built using Python, Streamlit, YOLO11n and OpenCV. It detects and tracks objects in images and live webcam feeds, while providing visual analytics and detection history through an interactive web interface.
 
 ## Features
