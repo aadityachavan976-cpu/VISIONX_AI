@@ -1,11 +1,11 @@
 
-
 import streamlit as st
 import base64
 import cv2
 import numpy as np
 import os
 from PIL import Image
+from datetime import datetime
 
 # WebRTC imports only on cloud
 if os.name != "nt":
@@ -23,10 +23,6 @@ from detection_engine import track_objects
 from realtime_engine import RealTimeDetectionProcessor
 from analytics import create_object_chart
 
-
-# =========================================================
-# WEBRTC BROWSER CAMERA PROCESSOR
-# =========================================================
 
 # =========================================================
 # WEBRTC BROWSER CAMERA PROCESSOR
@@ -54,6 +50,7 @@ if os.name != "nt":
                 format="bgr24"
             )
 
+
 # =========================================================
 # PAGE CONFIGURATION
 # =========================================================
@@ -69,6 +66,7 @@ st.set_page_config(
 # =========================================================
 # SESSION STATE
 # =========================================================
+
 defaults = {
     "last_detection_counts": [],
     "total_detections": 0,
@@ -76,12 +74,14 @@ defaults = {
     "camera_running": False,
     "realtime_camera": None,
     "realtime_processor": None,
-    "detection_history": []
+    "detection_history": [],
+    "cloud_camera_running": False
 }
 
 for key, value in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = value
+
 
 BACKGROUND_PATH = "assets/visionx_background.png"
 
@@ -89,6 +89,8 @@ with open(BACKGROUND_PATH, "rb") as image_file:
     background_base64 = base64.b64encode(
         image_file.read()
     ).decode()
+
+
 # =========================================================
 # CUSTOM CSS
 # =========================================================
@@ -125,7 +127,6 @@ st.markdown("""
 }
 
 /* MAIN CONTENT */
-/* ===== VISIONX AI — PREMIUM MAIN LAYOUT ===== */
 
 .block-container {
     max-width: 1450px;
@@ -158,9 +159,8 @@ section[data-testid="stSidebar"] p,
 section[data-testid="stSidebar"] label {
     color: #DCEBFA;
 }
-/* PREMIUM NAVIGATION EFFECTS */
 
-/* ===== VISIONX AI — FUTURISTIC SIDEBAR NAVIGATION ===== */
+/* SIDEBAR NAVIGATION */
 
 section[data-testid="stSidebar"] a {
     border-radius: 12px;
@@ -251,8 +251,6 @@ section[data-testid="stSidebar"] a[aria-current="page"] {
 
 /* SECTION HEADINGS */
 
-/* ===== VISIONX AI — HOLOGRAPHIC SECTION HEADINGS ===== */
-
 .section-heading {
     color: #F2F7FC;
     font-size: 22px;
@@ -272,18 +270,13 @@ section[data-testid="stSidebar"] a[aria-current="page"] {
         0 0 22px rgba(0,217,255,0.25);
 }
 
-
-    color: #A0B0C5;
-    font-size: 13px;
- .section-caption {
+.section-caption {
     color: #A0B0C5;
     font-size: 13px;
     margin-bottom: 20px;
 }
 
 /* METRIC CARDS */
-
-/* ===== VISIONX AI — 3D HOLOGRAPHIC METRIC CARDS ===== */
 
 div[data-testid="stMetric"] {
     background: linear-gradient(145deg, #19304A, #0C1728);
@@ -309,8 +302,6 @@ div[data-testid="stMetric"]:hover {
 
 /* BUTTONS */
 
-/* PREMIUM BUTTON EFFECTS */
-
 div.stButton > button {
     background: linear-gradient(135deg, #00D9FF, #008FB5);
     color: #06111D;
@@ -327,39 +318,22 @@ div.stButton > button {
 }
 
 div.stButton > button:hover {
-    transform: translateY(-4px);
-    background: linear-gradient(135deg, #75EBFF, #00BFEA);
-    box-shadow:
-        0 9px 22px rgba(0,0,0,0.4),
-        0 0 18px rgba(0,217,255,0.55),
-        0 0 35px rgba(0,217,255,0.2);
-}
-
-div.stButton > button:active {
-    transform: translateY(1px) scale(0.98);
-}
-
-div.stButton > button:focus-visible {
-    outline: 2px solid #00D9FF;
-    outline-offset: 4px;
-}
-
-div.stButton > button:hover {
     transform: translateY(-3px) scale(1.02);
-    box-shadow: 0 0 12px rgba(0,217,255,0.55),
-                0 0 28px rgba(0,217,255,0.22);
+    box-shadow:
+        0 0 12px rgba(0,217,255,0.55),
+        0 0 28px rgba(0,217,255,0.22);
     background: linear-gradient(135deg, #75EBFF, #00D9FF);
 }
 
 div.stButton > button:active {
     transform: translateY(1px) scale(0.98);
-    box-shadow: 0 0 6px rgba(0,217,255,0.35);
 }
 
 div.stButton > button:focus-visible {
     outline: 2px solid #00D9FF;
     outline-offset: 3px;
 }
+
 /* UPLOADER */
 
 [data-testid="stFileUploader"] {
@@ -424,8 +398,15 @@ hr {
 
 </style>
 """, unsafe_allow_html=True)
+
+
+# =========================================================
+# BACKGROUND IMAGE AND EXPANDER STYLING
+# =========================================================
+
 st.markdown("""
 <style>
+
 .stApp {
     background-image:
         linear-gradient(
@@ -439,7 +420,7 @@ st.markdown("""
     background-attachment: fixed !important;
 }
 
-/* ===== VISIONX AI — PREMIUM EXPANDER PANELS ===== */
+/* PREMIUM EXPANDER PANELS */
 
 div[data-testid="stExpander"] {
     background: linear-gradient(
@@ -457,8 +438,13 @@ div[data-testid="stExpander"]:hover {
     border-color: rgba(0,217,255,0.65);
     box-shadow: 0 0 18px rgba(0,217,255,0.15);
 }
+
 </style>
-""".replace("BACKGROUND_BASE64", background_base64), unsafe_allow_html=True)
+""".replace(
+    "BACKGROUND_BASE64",
+    background_base64
+), unsafe_allow_html=True)
+
 
 # =========================================================
 # SIDEBAR NAVIGATION
@@ -516,7 +502,10 @@ with st.sidebar:
 # OVERVIEW
 # =========================================================
 
-st.markdown('<div id="overview"></div>', unsafe_allow_html=True)
+st.markdown(
+    '<div id="overview"></div>',
+    unsafe_allow_html=True
+)
 
 st.html("""
 <div class="hero">
@@ -582,7 +571,9 @@ uploaded_image = st.file_uploader(
 if uploaded_image is not None:
 
     try:
+
         image = Image.open(uploaded_image).convert("RGB")
+
         frame = cv2.cvtColor(
             np.array(image),
             cv2.COLOR_RGB2BGR
@@ -592,11 +583,19 @@ if uploaded_image is not None:
 
         with left:
             st.markdown("#### ORIGINAL IMAGE")
-            st.image(image, use_container_width=True)
+            st.image(
+                image,
+                use_container_width=True
+            )
 
-        if st.button("RUN PHOTO DETECTION", key="image_detect"):
+        if st.button(
+            "RUN PHOTO DETECTION",
+            key="image_detect"
+        ):
 
-            with st.spinner("VISIONX AI is analyzing the image..."):
+            with st.spinner(
+                "VISIONX AI is analyzing the image..."
+            ):
 
                 result = track_objects(
                     frame,
@@ -612,24 +611,35 @@ if uploaded_image is not None:
                 counts = []
 
                 if result.boxes is not None:
+
                     for box in result.boxes:
-                        class_id = int(box.cls[0].item())
-                        counts.append(result.names[class_id])
+
+                        class_id = int(
+                            box.cls[0].item()
+                        )
+
+                        counts.append(
+                            result.names[class_id]
+                        )
 
                 st.session_state.last_detection_counts = counts
+
                 st.session_state.detection_history.append({
-    "type": "PHOTO",
-    "timestamp": __import__("datetime").datetime.now().strftime(
-        "%d-%m-%Y %H:%M:%S"
-    ),
-    "total_objects": len(counts),
-    "objects": counts.copy()
-})
+                    "type": "PHOTO",
+                    "timestamp": datetime.now().strftime(
+                        "%d-%m-%Y %H:%M:%S"
+                    ),
+                    "total_objects": len(counts),
+                    "objects": counts.copy()
+                })
+
                 st.session_state.total_detections += len(counts)
                 st.session_state.processed_images += 1
 
                 with right:
+
                     st.markdown("#### DETECTION RESULT")
+
                     st.image(
                         annotated,
                         use_container_width=True
@@ -637,12 +647,20 @@ if uploaded_image is not None:
 
                 a, b, c = st.columns(3)
 
-                a.metric("OBJECTS DETECTED", len(counts))
-                b.metric("UNIQUE CLASSES", len(set(counts)))
+                a.metric(
+                    "OBJECTS DETECTED",
+                    len(counts)
+                )
+
+                b.metric(
+                    "UNIQUE CLASSES",
+                    len(set(counts))
+                )
 
                 avg_conf = 0
 
                 if result.boxes is not None and len(result.boxes) > 0:
+
                     avg_conf = (
                         float(result.boxes.conf.mean().item()) * 100
                     )
@@ -652,20 +670,29 @@ if uploaded_image is not None:
                     f"{avg_conf:.1f}%"
                 )
 
-                st.success("Photo detection completed.")
+                st.success(
+                    "Photo detection completed."
+                )
 
                 if counts:
+
                     st.markdown("#### DETECTED OBJECTS")
 
                     for name in sorted(set(counts)):
+
                         st.write(
                             f"◈ {name.upper()} — {counts.count(name)}"
                         )
+
                 else:
+
                     st.info("No objects detected.")
 
     except Exception as error:
-        st.error(f"Photo detection failed: {error}")
+
+        st.error(
+            f"Photo detection failed: {error}"
+        )
 
 st.markdown("---")
 
@@ -690,215 +717,308 @@ st.markdown(
 )
 
 
-# CAMERA CONTROLS
-
 # =========================================================
-# CLOUD BROWSER WEBCAM
+# CLOUD BROWSER WEBCAM WITH CUSTOM BUTTONS
 # =========================================================
 
 if os.name != "nt":
 
     st.markdown("### BROWSER-BASED LIVE DETECTION")
-    st.info("Allow camera access when your browser asks.")
+
+    st.info(
+        "Allow camera access when your browser asks."
+    )
+
+    # TWO SEPARATE CLOUD CAMERA BUTTONS
+
+    camera_col1, camera_col2 = st.columns(2)
+
+    with camera_col1:
+
+        if st.button(
+            "CAMERA ON",
+            key="cloud_camera_on",
+            use_container_width=True,
+            disabled=st.session_state.cloud_camera_running
+        ):
+
+            st.session_state.cloud_camera_running = True
+            st.rerun()
+
+    with camera_col2:
+
+        if st.button(
+            "CAMERA OFF",
+            key="cloud_camera_off",
+            use_container_width=True,
+            disabled=not st.session_state.cloud_camera_running
+        ):
+
+            st.session_state.cloud_camera_running = False
+            st.rerun()
+
+    # WEBRTC BROWSER CAMERA
 
     webrtc_ctx = webrtc_streamer(
         key="visionx-browser-camera",
+
         video_processor_factory=lambda: WebRTCVideoProcessor(
             confidence=confidence
         ),
+
+        desired_playing_state=st.session_state.cloud_camera_running,
+
         media_stream_constraints={
             "video": True,
             "audio": False
         },
+
+        media_toggle_controls=False,
+
         rtc_configuration={
             "iceServers": [
-                {"urls": ["stun:stun.l.google.com:19302"]}
+                {
+                    "urls": [
+                        "stun:stun.l.google.com:19302"
+                    ]
+                }
             ]
         },
+
         async_processing=True
     )
 
     if webrtc_ctx.state.playing:
+
         st.success("LIVE CAMERA ACTIVE")
+
         st.caption(
             "VISIONX AI is processing browser camera frames "
             "using YOLO detection and object tracking."
         )
+
     else:
-        st.info("Camera is currently OFF. Press START to begin.")
 
-    st.stop()
+        st.info("Camera is currently OFF.")
 
-camera_col1, camera_col2 = st.columns(2)
 
-with camera_col1:
+# =========================================================
+# LOCAL WINDOWS CAMERA CONTROLS
+# =========================================================
 
-    if st.button(
-        "CAMERA ON",
-        key="camera_on",
-        use_container_width=True,
-        disabled=st.session_state.camera_running
-    ):
+if os.name == "nt":
 
-        camera = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+    camera_col1, camera_col2 = st.columns(2)
 
-        if camera.isOpened():
+    with camera_col1:
 
-            camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-            camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        if st.button(
+            "CAMERA ON",
+            key="camera_on",
+            use_container_width=True,
+            disabled=st.session_state.camera_running
+        ):
 
-            st.session_state.realtime_camera = camera
-
-            st.session_state.realtime_processor = (
-                RealTimeDetectionProcessor(
-                    confidence=confidence
-                )
+            camera = cv2.VideoCapture(
+                0,
+                cv2.CAP_DSHOW
             )
 
-            st.session_state.camera_running = True
+            if camera.isOpened():
+
+                camera.set(
+                    cv2.CAP_PROP_FRAME_WIDTH,
+                    640
+                )
+
+                camera.set(
+                    cv2.CAP_PROP_FRAME_HEIGHT,
+                    480
+                )
+
+                st.session_state.realtime_camera = camera
+
+                st.session_state.realtime_processor = (
+                    RealTimeDetectionProcessor(
+                        confidence=confidence
+                    )
+                )
+
+                st.session_state.camera_running = True
+
+                st.rerun()
+
+            else:
+
+                camera.release()
+
+                st.error(
+                    "Unable to access webcam. Check camera permissions."
+                )
+
+    with camera_col2:
+
+        if st.button(
+            "CAMERA OFF",
+            key="camera_off",
+            use_container_width=True,
+            disabled=not st.session_state.camera_running
+        ):
+
+            processor = st.session_state.realtime_processor
+
+            if processor is not None:
+
+                stats = processor.get_statistics()
+
+                if stats["total_frames"] > 0:
+
+                    objects = [
+                        name
+                        for name, count in stats["object_counts"].items()
+                        for _ in range(count)
+                    ]
+
+                    st.session_state.detection_history.append({
+                        "type": "WEBCAM",
+                        "timestamp": datetime.now().strftime(
+                            "%d-%m-%Y %H:%M:%S"
+                        ),
+                        "total_objects": stats["total_detections"],
+                        "objects": objects
+                    })
+
+            if st.session_state.realtime_camera is not None:
+
+                st.session_state.realtime_camera.release()
+
+            st.session_state.realtime_camera = None
+            st.session_state.realtime_processor = None
+            st.session_state.camera_running = False
+
             st.rerun()
 
-        else:
-            camera.release()
-            st.error(
-                "Unable to access webcam. Check camera permissions."
-            )
+
+    # CAMERA STATUS
+
+    if st.session_state.camera_running:
+
+        st.success("LIVE CAMERA ACTIVE")
+
+    else:
+
+        st.info("Camera is currently OFF.")
 
 
+    # LIVE CAMERA DISPLAY
 
-with camera_col2:
+    if st.session_state.camera_running:
 
-    if st.button(
-        "CAMERA OFF",
-        key="camera_off",
-        use_container_width=True,
-        disabled=not st.session_state.camera_running
-    ):
+        @st.fragment(run_every=0.15)
+        def live_camera_feed():
 
-        processor = st.session_state.realtime_processor
+            camera = st.session_state.realtime_camera
 
-        if processor is not None:
+            processor = st.session_state.realtime_processor
 
-            stats = processor.get_statistics()
+            if not st.session_state.camera_running:
+                return
 
-            if stats["total_frames"] > 0:
+            if camera is None or processor is None:
 
-                objects = [
+                st.warning(
+                    "Camera is not available."
+                )
+
+                return
+
+            success, frame = camera.read()
+
+            if not success:
+
+                st.warning(
+                    "Unable to read camera frame."
+                )
+
+                return
+
+            try:
+
+                annotated_frame, tracking_data = (
+                    processor.process_frame(frame)
+                )
+
+                display_frame = cv2.cvtColor(
+                    annotated_frame,
+                    cv2.COLOR_BGR2RGB
+                )
+
+                st.image(
+                    display_frame,
+                    caption="VISIONX AI - LIVE OBJECT DETECTION",
+                    use_container_width=True
+                )
+
+                object_counts = {}
+
+                for detection in tracking_data:
+
+                    name = detection["class_name"]
+
+                    object_counts[name] = (
+                        object_counts.get(name, 0) + 1
+                    )
+
+                total_objects = len(tracking_data)
+
+                metric1, metric2, metric3 = st.columns(3)
+
+                metric1.metric(
+                    "OBJECTS DETECTED",
+                    total_objects
+                )
+
+                metric2.metric(
+                    "OBJECT CLASSES",
+                    len(object_counts)
+                )
+
+                metric3.metric(
+                    "TOTAL FRAMES",
+                    processor.total_frames
+                )
+
+                st.session_state.last_detection_counts = [
                     name
-                    for name, count in stats["object_counts"].items()
+                    for name, count in object_counts.items()
                     for _ in range(count)
                 ]
 
-                st.session_state.detection_history.append({
-                    "type": "WEBCAM",
-                    "timestamp": __import__("datetime").datetime.now().strftime(
-                        "%d-%m-%Y %H:%M:%S"
-                    ),
-                    "total_objects": stats["total_detections"],
-                    "objects": objects
-                })
+                if object_counts:
 
-        if st.session_state.realtime_camera is not None:
-            st.session_state.realtime_camera.release()
-
-        st.session_state.realtime_camera = None
-        st.session_state.realtime_processor = None
-        st.session_state.camera_running = False
-
-        st.rerun()
-
-
-# CAMERA STATUS
-
-if st.session_state.camera_running:
-    st.success("LIVE CAMERA ACTIVE")
-else:
-    st.info("Camera is currently OFF.")
-
-
-# LIVE CAMERA DISPLAY
-
-if st.session_state.camera_running:
-
-    @st.fragment(run_every=0.15)
-    def live_camera_feed():
-
-        camera = st.session_state.realtime_camera
-        processor = st.session_state.realtime_processor
-
-        if not st.session_state.camera_running:
-            return
-
-        if camera is None or processor is None:
-            st.warning("Camera is not available.")
-            return
-
-        success, frame = camera.read()
-
-        if not success:
-            st.warning("Unable to read camera frame.")
-            return
-
-        try:
-
-            annotated_frame, tracking_data = (
-                processor.process_frame(frame)
-            )
-
-            display_frame = cv2.cvtColor(
-                annotated_frame,
-                cv2.COLOR_BGR2RGB
-            )
-
-            st.image(
-                display_frame,
-                caption="VISIONX AI - LIVE OBJECT DETECTION",
-                use_container_width=True
-            )
-
-            object_counts = {}
-
-            for detection in tracking_data:
-                name = detection["class_name"]
-
-                object_counts[name] = (
-                    object_counts.get(name, 0) + 1
-                )
-
-            total_objects = len(tracking_data)
-
-            metric1, metric2, metric3 = st.columns(3)
-
-            metric1.metric("OBJECTS DETECTED", total_objects)
-            metric2.metric("OBJECT CLASSES", len(object_counts))
-
-            metric3.metric(
-                "TOTAL FRAMES",
-                processor.total_frames
-            )
-
-            st.session_state.last_detection_counts = [
-                name
-                for name, count in object_counts.items()
-                for _ in range(count)
-            ]
-
-            if object_counts:
-
-                st.markdown("#### LIVE OBJECT STATISTICS")
-
-                for name, count in object_counts.items():
-                    st.write(
-                        f"◈ {name.upper()} - {count}"
+                    st.markdown(
+                        "#### LIVE OBJECT STATISTICS"
                     )
 
-            else:
-                st.info("No objects currently detected.")
+                    for name, count in object_counts.items():
 
-        except Exception as error:
-            st.error(f"Live detection error: {error}")
+                        st.write(
+                            f"◈ {name.upper()} - {count}"
+                        )
 
-    live_camera_feed()
+                else:
+
+                    st.info(
+                        "No objects currently detected."
+                    )
+
+            except Exception as error:
+
+                st.error(
+                    f"Live detection error: {error}"
+                )
+
+        live_camera_feed()
 
 
 st.markdown("---")
@@ -931,10 +1051,15 @@ if history:
         "CLEAR DETECTION HISTORY",
         key="clear_detection_history"
     ):
+
         st.session_state.detection_history.clear()
+
         st.rerun()
 
-    for index, record in enumerate(reversed(history), 1):
+    for index, record in enumerate(
+        reversed(history),
+        1
+    ):
 
         with st.expander(
             f"{index}. {record['type']}  |  {record['timestamp']}"
@@ -955,6 +1080,7 @@ if history:
             object_summary = {}
 
             for name in record["objects"]:
+
                 object_summary[name] = (
                     object_summary.get(name, 0) + 1
                 )
@@ -968,11 +1094,13 @@ if history:
                     key=lambda item: item[1],
                     reverse=True
                 ):
+
                     st.write(
                         f"◈ {name.upper()} — {count}"
                     )
 
             else:
+
                 st.info("No objects detected.")
 
 else:
@@ -983,6 +1111,7 @@ else:
     )
 
 st.markdown("---")
+
 
 # =========================================================
 # ANALYTICS CENTER
@@ -1012,6 +1141,7 @@ if detections:
     object_counts = Counter(detections)
 
     total_objects = len(detections)
+
     unique_classes = len(object_counts)
 
     most_detected = max(
@@ -1083,7 +1213,9 @@ if detections:
         reverse=True
     ):
 
-        percentage = (count / total_objects) * 100
+        percentage = (
+            count / total_objects
+        ) * 100
 
         st.write(
             f"◈ {name.upper()} — {count} objects ({percentage:.1f}%)"
@@ -1100,6 +1232,7 @@ else:
     )
 
 st.markdown("---")
+
 
 # =========================================================
 # SETTINGS
