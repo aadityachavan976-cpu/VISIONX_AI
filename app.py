@@ -4,8 +4,11 @@ import base64
 import cv2
 import numpy as np
 import os
+import threading
+
 from PIL import Image
 from datetime import datetime
+from collections import Counter
 
 # WebRTC imports only on cloud
 if os.name != "nt":
@@ -25,6 +28,52 @@ from analytics import create_object_chart
 
 
 # =========================================================
+# SHARED CLOUD WEBCAM STATISTICS
+# =========================================================
+
+class SharedWebcamStats:
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stats = {
+            "total_frames": 0,
+            "total_detections": 0,
+            "unique_objects": 0,
+            "object_counts": {}
+        }
+
+    def reset(self):
+
+        with self.lock:
+            self.stats = {
+                "total_frames": 0,
+                "total_detections": 0,
+                "unique_objects": 0,
+                "object_counts": {}
+            }
+
+    def update(self, new_stats):
+
+        with self.lock:
+            self.stats = {
+                "total_frames": new_stats["total_frames"],
+                "total_detections": new_stats["total_detections"],
+                "unique_objects": new_stats["unique_objects"],
+                "object_counts": new_stats["object_counts"].copy()
+            }
+
+    def get_snapshot(self):
+
+        with self.lock:
+            return {
+                "total_frames": self.stats["total_frames"],
+                "total_detections": self.stats["total_detections"],
+                "unique_objects": self.stats["unique_objects"],
+                "object_counts": self.stats["object_counts"].copy()
+            }
+
+
+# =========================================================
 # WEBRTC BROWSER CAMERA PROCESSOR
 # =========================================================
 
@@ -32,10 +81,13 @@ if os.name != "nt":
 
     class WebRTCVideoProcessor(VideoProcessorBase):
 
-        def __init__(self, confidence=0.35):
+        def __init__(self, confidence=0.35, stats_store=None):
+
             self.processor = RealTimeDetectionProcessor(
                 confidence=confidence
             )
+
+            self.stats_store = stats_store
 
         def recv(self, frame):
 
@@ -44,6 +96,13 @@ if os.name != "nt":
             annotated_frame, detections = (
                 self.processor.process_frame(image)
             )
+
+            # Send statistics safely to the main Streamlit app.
+            if self.stats_store is not None:
+
+                self.stats_store.update(
+                    self.processor.get_statistics()
+                )
 
             return av.VideoFrame.from_ndarray(
                 annotated_frame,
@@ -79,13 +138,72 @@ defaults = {
 }
 
 for key, value in defaults.items():
+
     if key not in st.session_state:
         st.session_state[key] = value
 
 
+if "cloud_stats_store" not in st.session_state:
+
+    st.session_state.cloud_stats_store = SharedWebcamStats()
+
+
+# =========================================================
+# WEBCAM HISTORY SAVING FUNCTION
+# =========================================================
+
+def save_webcam_session(stats, source="WEBCAM"):
+
+    if not stats:
+        return
+
+    if stats.get("total_frames", 0) <= 0:
+        return
+
+    object_counts = stats.get("object_counts", {})
+
+    objects = [
+        name
+        for name, count in object_counts.items()
+        for _ in range(int(count))
+    ]
+
+    total_objects = int(
+        stats.get("total_detections", len(objects))
+    )
+
+    # Save the complete webcam session.
+    st.session_state.detection_history.append({
+
+        "type": source,
+
+        "timestamp": datetime.now().strftime(
+            "%d-%m-%Y %H:%M:%S"
+        ),
+
+        "total_objects": total_objects,
+
+        "objects": objects.copy(),
+
+        "total_frames": stats.get("total_frames", 0)
+
+    })
+
+    # Make webcam session available to Analytics Center.
+    st.session_state.last_detection_counts = objects.copy()
+
+    # Update overall detection counter.
+    st.session_state.total_detections += total_objects
+
+
+# =========================================================
+# BACKGROUND IMAGE
+# =========================================================
+
 BACKGROUND_PATH = "assets/visionx_background.png"
 
 with open(BACKGROUND_PATH, "rb") as image_file:
+
     background_base64 = base64.b64encode(
         image_file.read()
     ).decode()
@@ -98,35 +216,18 @@ with open(BACKGROUND_PATH, "rb") as image_file:
 st.markdown("""
 <style>
 
-/* MAIN THEME */
-
 :root {
     --base: #080D18;
     --secondary: #19304A;
     --accent: #00D9FF;
     --text: #EAF4FF;
     --muted: #A0B0C5;
-    --border: rgba(0,217,255,0.20);
 }
 
 .stApp {
     background-color: #080D18;
-    background-image:
-        radial-gradient(
-            rgba(0,217,255,0.10) 1px,
-            transparent 1px
-        ),
-        linear-gradient(
-            145deg,
-            #080D18,
-            #0B1422 55%,
-            #080D18
-        );
-    background-size: 32px 32px, auto;
     color: #EAF4FF;
 }
-
-/* MAIN CONTENT */
 
 .block-container {
     max-width: 1450px;
@@ -134,20 +235,12 @@ st.markdown("""
     padding-bottom: 5rem;
 }
 
-/* HEADER */
-
 header[data-testid="stHeader"] {
     background: rgba(8,13,24,0.95);
 }
 
-/* SIDEBAR */
-
 section[data-testid="stSidebar"] {
-    background: linear-gradient(
-        180deg,
-        #111F32,
-        #080D18
-    );
+    background: linear-gradient(180deg,#111F32,#080D18);
     border-right: 1px solid rgba(0,217,255,0.20);
 }
 
@@ -160,8 +253,6 @@ section[data-testid="stSidebar"] label {
     color: #DCEBFA;
 }
 
-/* SIDEBAR NAVIGATION */
-
 section[data-testid="stSidebar"] a {
     border-radius: 12px;
     padding: 12px 14px;
@@ -171,46 +262,25 @@ section[data-testid="stSidebar"] a {
 }
 
 section[data-testid="stSidebar"] a:hover {
-    background: linear-gradient(
-        90deg,
-        rgba(0,217,255,0.18),
-        rgba(0,217,255,0.04)
-    );
+    background: rgba(0,217,255,0.15);
     color: #00D9FF !important;
     transform: translateX(6px);
-    border: 1px solid rgba(0,217,255,0.35);
-    box-shadow: 0 0 18px rgba(0,217,255,0.18);
+    border-color: rgba(0,217,255,0.35);
 }
 
 section[data-testid="stSidebar"] a[aria-current="page"] {
-    background: linear-gradient(
-        90deg,
-        rgba(0,217,255,0.24),
-        rgba(0,217,255,0.07)
-    );
+    background: rgba(0,217,255,0.16);
     border: 1px solid rgba(0,217,255,0.65);
     color: #00D9FF !important;
-    box-shadow:
-        0 0 14px rgba(0,217,255,0.25),
-        inset 3px 0 0 #00D9FF;
 }
-
-/* HERO BANNER */
 
 .hero {
     padding: 38px;
     border-radius: 20px;
     background:
-        radial-gradient(
-            circle at 90% 15%,
-            rgba(0,217,255,0.12),
-            transparent 32%
-        ),
-        linear-gradient(
-            120deg,
-            #19304A,
-            #101B2D 70%
-        );
+        radial-gradient(circle at 90% 15%,
+        rgba(0,217,255,0.12),transparent 32%),
+        linear-gradient(120deg,#19304A,#101B2D 70%);
     border: 1px solid rgba(0,217,255,0.30);
     margin-bottom: 28px;
     box-shadow: 0 12px 35px rgba(0,0,0,0.25);
@@ -225,7 +295,7 @@ section[data-testid="stSidebar"] a[aria-current="page"] {
 
 .hero-title {
     color: #FFFFFF;
-    font-size: clamp(35px, 5vw, 58px);
+    font-size: clamp(35px,5vw,58px);
     font-weight: 800;
     letter-spacing: 2px;
     margin: 15px 0 8px;
@@ -246,10 +316,7 @@ section[data-testid="stSidebar"] a[aria-current="page"] {
     border: 1px solid rgba(0,217,255,0.25);
     font-size: 11px;
     font-weight: 800;
-    letter-spacing: 1px;
 }
-
-/* SECTION HEADINGS */
 
 .section-heading {
     color: #F2F7FC;
@@ -257,17 +324,7 @@ section[data-testid="stSidebar"] a[aria-current="page"] {
     font-weight: 800;
     margin-top: 18px;
     letter-spacing: 1.4px;
-    text-shadow:
-        0 0 8px rgba(0,217,255,0.18),
-        0 0 18px rgba(0,217,255,0.08);
-    transition: all 0.25s ease;
-}
-
-.section-heading:hover {
-    color: #FFFFFF;
-    text-shadow:
-        0 0 10px rgba(0,217,255,0.55),
-        0 0 22px rgba(0,217,255,0.25);
+    text-shadow: 0 0 12px rgba(0,217,255,0.18);
 }
 
 .section-caption {
@@ -276,65 +333,34 @@ section[data-testid="stSidebar"] a[aria-current="page"] {
     margin-bottom: 20px;
 }
 
-/* METRIC CARDS */
-
 div[data-testid="stMetric"] {
-    background: linear-gradient(145deg, #19304A, #0C1728);
+    background: linear-gradient(145deg,#19304A,#0C1728);
     border: 1px solid rgba(0,217,255,0.30);
     border-radius: 16px;
     padding: 19px;
-    box-shadow:
-        0 8px 20px rgba(0,0,0,0.4),
-        inset 0 1px 0 rgba(255,255,255,0.07),
-        inset 0 0 15px rgba(0,217,255,0.04);
-    transition: all 0.3s ease;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.4);
 }
 
 div[data-testid="stMetric"]:hover {
-    transform: translateY(-6px) scale(1.025);
     border-color: rgba(0,217,255,0.85);
-    box-shadow:
-        0 14px 30px rgba(0,0,0,0.45),
-        0 0 20px rgba(0,217,255,0.25),
-        0 0 35px rgba(0,217,255,0.12),
-        inset 0 1px 0 rgba(255,255,255,0.12);
+    box-shadow: 0 0 20px rgba(0,217,255,0.20);
 }
 
-/* BUTTONS */
-
 div.stButton > button {
-    background: linear-gradient(135deg, #00D9FF, #008FB5);
+    background: linear-gradient(135deg,#00D9FF,#008FB5);
     color: #06111D;
     border: 1px solid #00D9FF;
     border-radius: 12px;
     padding: 12px 20px;
     font-weight: 800;
     letter-spacing: 0.7px;
-    box-shadow:
-        0 5px 15px rgba(0,0,0,0.35),
-        0 0 12px rgba(0,217,255,0.25),
-        inset 0 1px 0 rgba(255,255,255,0.3);
     transition: all 0.25s ease;
 }
 
 div.stButton > button:hover {
-    transform: translateY(-3px) scale(1.02);
-    box-shadow:
-        0 0 12px rgba(0,217,255,0.55),
-        0 0 28px rgba(0,217,255,0.22);
-    background: linear-gradient(135deg, #75EBFF, #00D9FF);
+    transform: translateY(-3px);
+    background: linear-gradient(135deg,#75EBFF,#00D9FF);
 }
-
-div.stButton > button:active {
-    transform: translateY(1px) scale(0.98);
-}
-
-div.stButton > button:focus-visible {
-    outline: 2px solid #00D9FF;
-    outline-offset: 3px;
-}
-
-/* UPLOADER */
 
 [data-testid="stFileUploader"] {
     background: #111D2F;
@@ -343,20 +369,13 @@ div.stButton > button:focus-visible {
     padding: 12px;
 }
 
-/* ALERTS */
-
-div[data-testid="stAlert"] {
-    border-radius: 10px;
-    border: 1px solid rgba(0,217,255,0.20);
+div[data-testid="stExpander"] {
+    background: linear-gradient(145deg,
+        rgba(25,48,74,0.85),
+        rgba(8,13,24,0.95));
+    border: 1px solid rgba(0,217,255,0.25);
+    border-radius: 14px;
 }
-
-/* IMAGES */
-
-div[data-testid="stImage"] img {
-    border-radius: 12px;
-}
-
-/* CHARTS */
 
 div[data-testid="stPlotlyChart"] {
     background: #111D2F;
@@ -364,8 +383,6 @@ div[data-testid="stPlotlyChart"] {
     border-radius: 13px;
     padding: 8px;
 }
-
-/* DEVELOPER SIGNATURE */
 
 .developer-signature {
     position: fixed;
@@ -381,8 +398,6 @@ div[data-testid="stPlotlyChart"] {
     font-weight: 700;
     letter-spacing: 1.2px;
 }
-
-/* FOOTER */
 
 .footer {
     text-align: center;
@@ -401,7 +416,7 @@ hr {
 
 
 # =========================================================
-# BACKGROUND IMAGE AND EXPANDER STYLING
+# BACKGROUND IMAGE STYLING
 # =========================================================
 
 st.markdown("""
@@ -414,29 +429,11 @@ st.markdown("""
             rgba(8,13,24,0.84)
         ),
         url("data:image/png;base64,BACKGROUND_BASE64") !important;
+
     background-size: cover !important;
     background-position: center center !important;
     background-repeat: no-repeat !important;
     background-attachment: fixed !important;
-}
-
-/* PREMIUM EXPANDER PANELS */
-
-div[data-testid="stExpander"] {
-    background: linear-gradient(
-        145deg,
-        rgba(25,48,74,0.85),
-        rgba(8,13,24,0.95)
-    );
-    border: 1px solid rgba(0,217,255,0.25);
-    border-radius: 14px;
-    box-shadow: 0 5px 18px rgba(0,0,0,0.25);
-    transition: all 0.25s ease;
-}
-
-div[data-testid="stExpander"]:hover {
-    border-color: rgba(0,217,255,0.65);
-    box-shadow: 0 0 18px rgba(0,217,255,0.15);
 }
 
 </style>
@@ -582,7 +579,9 @@ if uploaded_image is not None:
         left, right = st.columns(2)
 
         with left:
+
             st.markdown("#### ORIGINAL IMAGE")
+
             st.image(
                 image,
                 use_container_width=True
@@ -622,18 +621,24 @@ if uploaded_image is not None:
                             result.names[class_id]
                         )
 
-                st.session_state.last_detection_counts = counts
+                st.session_state.last_detection_counts = counts.copy()
 
                 st.session_state.detection_history.append({
+
                     "type": "PHOTO",
+
                     "timestamp": datetime.now().strftime(
                         "%d-%m-%Y %H:%M:%S"
                     ),
+
                     "total_objects": len(counts),
+
                     "objects": counts.copy()
+
                 })
 
                 st.session_state.total_detections += len(counts)
+
                 st.session_state.processed_images += 1
 
                 with right:
@@ -670,9 +675,7 @@ if uploaded_image is not None:
                     f"{avg_conf:.1f}%"
                 )
 
-                st.success(
-                    "Photo detection completed."
-                )
+                st.success("Photo detection completed.")
 
                 if counts:
 
@@ -718,7 +721,7 @@ st.markdown(
 
 
 # =========================================================
-# CLOUD BROWSER WEBCAM WITH CUSTOM BUTTONS
+# CLOUD BROWSER WEBCAM
 # =========================================================
 
 if os.name != "nt":
@@ -728,8 +731,6 @@ if os.name != "nt":
     st.info(
         "Allow camera access when your browser asks."
     )
-
-    # TWO SEPARATE CLOUD CAMERA BUTTONS
 
     camera_col1, camera_col2 = st.columns(2)
 
@@ -742,7 +743,10 @@ if os.name != "nt":
             disabled=st.session_state.cloud_camera_running
         ):
 
+            st.session_state.cloud_stats_store.reset()
+
             st.session_state.cloud_camera_running = True
+
             st.rerun()
 
     with camera_col2:
@@ -754,16 +758,30 @@ if os.name != "nt":
             disabled=not st.session_state.cloud_camera_running
         ):
 
+            # Get final webcam statistics.
+            final_stats = (
+                st.session_state.cloud_stats_store.get_snapshot()
+            )
+
+            # Save the webcam session before stopping.
+            save_webcam_session(
+                final_stats,
+                source="WEBCAM"
+            )
+
             st.session_state.cloud_camera_running = False
+
             st.rerun()
 
-    # WEBRTC BROWSER CAMERA
+    # BROWSER CAMERA
 
     webrtc_ctx = webrtc_streamer(
+
         key="visionx-browser-camera",
 
         video_processor_factory=lambda: WebRTCVideoProcessor(
-            confidence=confidence
+            confidence=confidence,
+            stats_store=st.session_state.cloud_stats_store
         ),
 
         desired_playing_state=st.session_state.cloud_camera_running,
@@ -803,7 +821,7 @@ if os.name != "nt":
 
 
 # =========================================================
-# LOCAL WINDOWS CAMERA CONTROLS
+# LOCAL WINDOWS CAMERA
 # =========================================================
 
 if os.name == "nt":
@@ -871,35 +889,22 @@ if os.name == "nt":
 
                 stats = processor.get_statistics()
 
-                if stats["total_frames"] > 0:
-
-                    objects = [
-                        name
-                        for name, count in stats["object_counts"].items()
-                        for _ in range(count)
-                    ]
-
-                    st.session_state.detection_history.append({
-                        "type": "WEBCAM",
-                        "timestamp": datetime.now().strftime(
-                            "%d-%m-%Y %H:%M:%S"
-                        ),
-                        "total_objects": stats["total_detections"],
-                        "objects": objects
-                    })
+                save_webcam_session(
+                    stats,
+                    source="WEBCAM"
+                )
 
             if st.session_state.realtime_camera is not None:
 
                 st.session_state.realtime_camera.release()
 
             st.session_state.realtime_camera = None
+
             st.session_state.realtime_processor = None
+
             st.session_state.camera_running = False
 
             st.rerun()
-
-
-    # CAMERA STATUS
 
     if st.session_state.camera_running:
 
@@ -908,7 +913,6 @@ if os.name == "nt":
     else:
 
         st.info("Camera is currently OFF.")
-
 
     # LIVE CAMERA DISPLAY
 
@@ -926,9 +930,7 @@ if os.name == "nt":
 
             if camera is None or processor is None:
 
-                st.warning(
-                    "Camera is not available."
-                )
+                st.warning("Camera is not available.")
 
                 return
 
@@ -936,9 +938,7 @@ if os.name == "nt":
 
             if not success:
 
-                st.warning(
-                    "Unable to read camera frame."
-                )
+                st.warning("Unable to read camera frame.")
 
                 return
 
@@ -988,17 +988,9 @@ if os.name == "nt":
                     processor.total_frames
                 )
 
-                st.session_state.last_detection_counts = [
-                    name
-                    for name, count in object_counts.items()
-                    for _ in range(count)
-                ]
-
                 if object_counts:
 
-                    st.markdown(
-                        "#### LIVE OBJECT STATISTICS"
-                    )
+                    st.markdown("#### LIVE OBJECT STATISTICS")
 
                     for name, count in object_counts.items():
 
@@ -1136,8 +1128,6 @@ detections = st.session_state.last_detection_counts
 
 if detections:
 
-    from collections import Counter
-
     object_counts = Counter(detections)
 
     total_objects = len(detections)
@@ -1150,8 +1140,6 @@ if detections:
     )
 
     highest_count = object_counts[most_detected]
-
-    # FOUR ANALYTICS CARDS
 
     col1, col2, col3, col4 = st.columns(4)
 
@@ -1177,8 +1165,6 @@ if detections:
 
     st.markdown("---")
 
-    # OBJECT DISTRIBUTION CHART
-
     st.markdown("#### OBJECT DISTRIBUTION")
 
     chart = create_object_chart(detections)
@@ -1202,8 +1188,6 @@ if detections:
         )
 
     st.markdown("---")
-
-    # DETECTION SUMMARY
 
     st.markdown("#### DETECTION SUMMARY")
 
