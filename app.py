@@ -10,10 +10,17 @@ from PIL import Image
 from datetime import datetime
 from collections import Counter
 
-# WebRTC imports only on cloud
+# =========================================================
+# WEBRTC IMPORTS — CLOUD ONLY
+# =========================================================
+
 if os.name != "nt":
     import av
     from streamlit_webrtc import webrtc_streamer, VideoProcessorBase
+else:
+    av = None
+    webrtc_streamer = None
+    VideoProcessorBase = object
 
 from config import (
     APP_TITLE,
@@ -35,6 +42,7 @@ class SharedWebcamStats:
 
     def __init__(self):
         self.lock = threading.Lock()
+
         self.stats = {
             "total_frames": 0,
             "total_detections": 0,
@@ -43,7 +51,6 @@ class SharedWebcamStats:
         }
 
     def reset(self):
-
         with self.lock:
             self.stats = {
                 "total_frames": 0,
@@ -53,7 +60,6 @@ class SharedWebcamStats:
             }
 
     def update(self, new_stats):
-
         with self.lock:
             self.stats = {
                 "total_frames": new_stats["total_frames"],
@@ -63,7 +69,6 @@ class SharedWebcamStats:
             }
 
     def get_snapshot(self):
-
         with self.lock:
             return {
                 "total_frames": self.stats["total_frames"],
@@ -74,7 +79,7 @@ class SharedWebcamStats:
 
 
 # =========================================================
-# WEBRTC BROWSER CAMERA PROCESSOR
+# WEBRTC BROWSER CAMERA PROCESSOR — CLOUD ONLY
 # =========================================================
 
 if os.name != "nt":
@@ -97,9 +102,7 @@ if os.name != "nt":
                 self.processor.process_frame(image)
             )
 
-            # Send statistics safely to the main Streamlit app.
             if self.stats_store is not None:
-
                 self.stats_store.update(
                     self.processor.get_statistics()
                 )
@@ -143,8 +146,8 @@ for key, value in defaults.items():
         st.session_state[key] = value
 
 
+# Initialize cloud statistics after page configuration.
 if "cloud_stats_store" not in st.session_state:
-
     st.session_state.cloud_stats_store = SharedWebcamStats()
 
 
@@ -172,7 +175,6 @@ def save_webcam_session(stats, source="WEBCAM"):
         stats.get("total_detections", len(objects))
     )
 
-    # Save the complete webcam session.
     st.session_state.detection_history.append({
 
         "type": source,
@@ -189,10 +191,8 @@ def save_webcam_session(stats, source="WEBCAM"):
 
     })
 
-    # Make webcam session available to Analytics Center.
     st.session_state.last_detection_counts = objects.copy()
 
-    # Update overall detection counter.
     st.session_state.total_detections += total_objects
 
 
@@ -721,7 +721,7 @@ st.markdown(
 
 
 # =========================================================
-# CLOUD BROWSER WEBCAM
+# CLOUD BROWSER WEBCAM — WEBRTC
 # =========================================================
 
 if os.name != "nt":
@@ -758,12 +758,10 @@ if os.name != "nt":
             disabled=not st.session_state.cloud_camera_running
         ):
 
-            # Get final webcam statistics.
             final_stats = (
                 st.session_state.cloud_stats_store.get_snapshot()
             )
 
-            # Save the webcam session before stopping.
             save_webcam_session(
                 final_stats,
                 source="WEBCAM"
@@ -773,15 +771,17 @@ if os.name != "nt":
 
             st.rerun()
 
-    # BROWSER CAMERA
+    # Capture the store on the Streamlit main thread.
+    # The WebRTC worker must not access st.session_state.
+
+    cloud_stats_store = st.session_state.cloud_stats_store
 
     webrtc_ctx = webrtc_streamer(
-
         key="visionx-browser-camera",
 
         video_processor_factory=lambda: WebRTCVideoProcessor(
             confidence=confidence,
-            stats_store=st.session_state.cloud_stats_store
+            stats_store=cloud_stats_store
         ),
 
         desired_playing_state=st.session_state.cloud_camera_running,
@@ -821,7 +821,7 @@ if os.name != "nt":
 
 
 # =========================================================
-# LOCAL WINDOWS CAMERA
+# LOCAL WINDOWS CAMERA — OPENCV
 # =========================================================
 
 if os.name == "nt":
