@@ -1,29 +1,35 @@
 
+import threading
+
 from ultralytics import YOLO
 from config import DEFAULT_MODEL, CONFIDENCE_THRESHOLD, IOU_THRESHOLD
 
 _tracker_model = None
+_tracker_lock = threading.RLock()
 
 
 def load_tracker():
     global _tracker_model
 
-    if _tracker_model is None:
-        _tracker_model = YOLO(DEFAULT_MODEL)
+    with _tracker_lock:
+        if _tracker_model is None:
+            _tracker_model = YOLO(DEFAULT_MODEL)
 
-    return _tracker_model
+        return _tracker_model
 
 
 def track_objects(frame, persist=True, confidence=CONFIDENCE_THRESHOLD):
-    model = load_tracker()
+    with _tracker_lock:
 
-    results = model.track(
-        source=frame,
-        persist=persist,
-        conf=confidence,
-        iou=IOU_THRESHOLD,
-        tracker="bytetrack.yaml",
-        verbose=False
-    )
+        model = load_tracker()
 
-    return results[0]
+        results = model.track(
+            source=frame,
+            persist=persist,
+            conf=confidence,
+            iou=IOU_THRESHOLD,
+            tracker="bytetrack.yaml",
+            verbose=False
+        )
+
+        return results[0]
